@@ -390,9 +390,13 @@
   .slot:not(.cur){cursor:pointer} .slot:not(.cur):hover{background:var(--hover)} .slot.full:not(.cur):hover{background:#EAF4EC}
   .slot:focus-visible{outline:none; box-shadow:var(--ring)}
   .slot.drop{border-color:#F25C05; border-style:dashed; background:#FFEDE3}
-  .slot-it{min-width:0} .slot-it b{display:block; font-size:13.5px; font-weight:650; line-height:1.25; overflow-wrap:anywhere}
+  .slot-it{min-width:0} .slot-it b{display:block; font-size:13.5px; font-weight:650; line-height:1.25; overflow-wrap:break-word; hyphens:auto}
   .slot-it span{display:block; font-size:12px; color:var(--muted)} .slot-it[draggable="true"]{cursor:grab}
   .slot-it.dragging{opacity:.4}
+  .places-reopen{border:1px solid var(--border-strong); background:var(--canvas); border-radius:99px; padding:1px 9px; font-size:12px; cursor:pointer; color:var(--text); margin-left:6px}
+  .places-reopen:hover{background:var(--hover)}
+  .slot{position:relative} .slot-x{position:absolute; top:5px; right:5px; width:22px; height:22px; border-radius:50%; border:1px solid var(--border-strong); background:var(--canvas); color:var(--muted); font-size:12px; line-height:20px; padding:0; cursor:pointer; opacity:0; transition:opacity .12s}
+  .slot:hover .slot-x, .slot-x:focus-visible{opacity:1} @media (hover:none){ .slot-x{opacity:1} } .slot-x:hover{color:var(--text); background:var(--hover)}
   .places-sub{font-size:11.5px; font-weight:650; text-transform:uppercase; letter-spacing:.05em; color:var(--faint); margin:2px 0 6px}
   .places .envi.st-retenue{border-color:#B7D3BF; background:#FAFDFB}
   .places .envi.st-retenue .envi-l{background:#2C5E3E; color:#fff}
@@ -3870,18 +3874,29 @@ async function retainProposition0(x, targetN){
   onPropsChanged();
   return true;
 }
-function unretainProposition(x, silent){ return undoGroupRun(`Remettre « ${x.titre||"sans titre"} » en envisagé`, ()=>unretainProposition0(x, silent)); }
+// Repasser « à choisir » tous les sujets retenus d'une rubrique : ils retournent parmi les
+// propositions, les places redeviennent à pourvoir. Un seul Ctrl+Z rétablit le tout.
+async function unretainAll(rub){
+  if(isVisitorMode) return false;
+  const won=propsFor(rub).filter(x=>x.statut==="retenue"); if(!won.length) return false;
+  if(!(await uiConfirm(`Repasser ${won.length>1?`les ${won.length} sujets retenus`:`« ${won[0].titre||"sans titre"} »`} de « ${rub} » à choisir ? ${won.length>1?"Ils retournent":"Il retourne"} parmi les propositions.`, "Repasser à choisir"))) return false;
+  await undoGroupRun(`Repasser « ${rub} » à choisir`, async ()=>{ for(const x of won) await unretainProposition0(x, true); });
+  logActivity(`a repassé ${won.length} sujet${won.length>1?"s":""} de « ${rub} » à choisir`, null);
+  flashSaved(`✓ ${won.length>1?`${won.length} sujets repassés`:"Sujet repassé"} à choisir`);
+  return true;
+}
+function unretainProposition(x, silent){ return undoGroupRun(`Repasser « ${x.titre||"sans titre"} » à choisir`, ()=>unretainProposition0(x, silent)); }
 async function unretainProposition0(x, silent){
   const p = propPage(x);
   if(p && p.sujet===(x.titre||"")){
-    pushUndo(`Remettre « ${x.titre||"sans titre"} » en envisagé`, [{...p}], [x]);
+    pushUndo(`Repasser « ${x.titre||"sans titre"} » à choisir`, [{...p}], [x]);
     p.sujet=""; if(p.brief===composeBrief(x)) p.brief=""; if(p.thematique===x.thematique) p.thematique="";
     if(x.calib!=null && String(p.calib)===String(x.calib)) p.calib="";
     await persistPageRow(p);
   }
-  pushUndo(`Remettre « ${x.titre||"sans titre"} » en envisagé`, [], [x]);
+  pushUndo(`Repasser « ${x.titre||"sans titre"} » à choisir`, [], [x]);
   await updatePropStatus(x, {statut:"pressentie", page_n:null});
-  if(!silent) logActivity(`a remis « ${x.titre||"sans titre"} » en sujet envisagé`, p?p.n:null);
+  if(!silent) logActivity(`a repassé « ${x.titre||"sans titre"} » à choisir`, p?p.n:null);
   render(); if(p && current===p.n) refreshPeekIfIdle(p.n);
   onPropsChanged();
 }
@@ -4018,7 +4033,7 @@ function propCardHtml(x, i, ctx){
         </div></details>
       ${isVisitorMode?"":`<div class="envi-act">
         ${x.statut==="pressentie"?`${placeBtn()}<button type="button" data-act="discard">Écarter</button>`:""}
-        ${x.statut==="retenue"?`<button type="button" data-act="unretain">Remettre en réserve</button>`:""}
+        ${x.statut==="retenue"?`<button type="button" data-act="unretain" title="Le sujet retourne dans la réserve, la place redevient à pourvoir">↺ Repasser à choisir</button>`:""}
         ${x.statut==="ecartee"?`<button type="button" data-act="restore">Rétablir</button>`:""}
         <span class="spacer"></span>${x.statut==="pressentie"?`<button type="button" data-act="up" class="ord" title="Monter (Alt+↑)" aria-label="Monter">↑</button><button type="button" data-act="down" class="ord" title="Descendre (Alt+↓)" aria-label="Descendre">↓</button>`:""}<button type="button" data-act="delete" class="del" title="Supprimer">Supprimer</button></div>${x.statut==="pressentie"?placeMenu:""}`}
     </div>`;
@@ -4043,11 +4058,11 @@ function renderPropsPeek(){
   if(ph){
     const meta=o=>{ const pg=state.pages[o.n-1]; return [pg.journaliste, pg.calib ? `${fmt(toSignes(pg))} signes` : ""].filter(Boolean).map(esc).join(" · "); };
     const mine=cur ? cur.occ.filter(o=>o.x) : [], orphan=cur ? cur.occ.filter(o=>!o.x) : [];
-    ph.innerHTML=`<div class="places-h"><b>${slots.length>1?"Places":"Place"}</b><span class="spacer"></span><span class="envis-c">${slots.length>1?`${filled} / ${slots.length} pourvues`:`1 place · ${esc(slotLabel(slots[0]))}`}</span></div>
+    ph.innerHTML=`<div class="places-h"><b>${slots.length>1?"Places":"Place"}</b><span class="spacer"></span><span class="envis-c">${slots.length>1?`${filled} / ${slots.length} pourvues`:`1 place · ${esc(slotLabel(slots[0]))}`}</span>${!isVisitorMode && filled && slots.length>1 ? `<button type="button" class="places-reopen" data-unretain-all title="Tous les sujets placés de la rubrique retournent dans la réserve">↺ Tout à choisir</button>` : ""}</div>
       <div class="slots${slots.length>4?" many":""}" style="--n:${Math.min(slots.length,4)}">${slots.map(s=>{ const here=s===cur;
         return `<div class="slot${s.occ.length?" full":""}${here?" cur":""}" data-slot="${slotTarget(s)}" data-first="${s.pages[0]}"${here?"":` role="button" tabindex="0" title="Ouvrir la ${s.pages.length>1?"place":"page"} ${esc(slotLabel(s))}"`}>
           <span class="pn">${esc(slotLabel(s))}${here?" · cette page":""}</span>
-          ${s.occ.length ? s.occ.map(o=>`<div class="slot-it"${o.x&&!isVisitorMode?` draggable="true" data-drag="${o.x.id}" title="Glisser vers la réserve ou sur une autre case"`:""}><b>${esc(o.titre)}</b>${meta(o)?`<span>${meta(o)}</span>`:""}</div>`).join("") : `<span class="e">à pourvoir</span>`}
+          ${s.occ.length ? s.occ.map(o=>`<div class="slot-it"${o.x&&!isVisitorMode?` draggable="true" data-drag="${o.x.id}" title="Glisser vers la réserve ou sur une autre case"`:""}>${o.x&&!isVisitorMode?`<button type="button" class="slot-x" data-reopen="${o.x.id}" title="Repasser « à choisir »" aria-label="Repasser ${esc(o.titre)} à choisir">↺</button>`:""}<b>${esc(o.titre)}</b>${meta(o)?`<span>${meta(o)}</span>`:""}</div>`).join("") : `<span class="e">à pourvoir</span>`}
         </div>`; }).join("")}</div>
       ${mine.length ? `<div class="places-sub">Sujet de cette ${cur.pages.length>1?"place":"page"}</div>${mine.map(o=>propCardHtml(o.x, 0, {slots})).join("")}` : ""}
       ${orphan.length ? `<div class="envis-empty">« ${esc(orphan[0].titre)} » est en cours de reprise dans les sujets…</div>` : ""}
@@ -4110,6 +4125,8 @@ async function adoptOrphanSubjects(){
       const x=card && props.find(y=>y.id===card.dataset.id); const files=[...(fi.files||[])]; fi.value=""; if(x && files.length) addPropImages(x, files);
     });
     host.addEventListener("click", async e=>{
+      const ro1=e.target.closest("[data-reopen]"); if(ro1){ e.stopPropagation(); const x=props.find(y=>y.id===ro1.dataset.reopen); if(x) await unretainProposition(x); return; }
+      if(e.target.closest("[data-unretain-all]")){ const pg=state.pages[current-1]; if(pg && pg.rubrique) await unretainAll(pg.rubrique); return; }
       const del=e.target.closest("[data-img-del]"); if(del){ const card=del.closest(".envi"); await removePropImage(props.find(y=>y.id===card.dataset.id), del.dataset.imgDel); return; }
       const b=e.target.closest("[data-act]");
       if(b){ const card=b.closest(".envi"), x=card && props.find(y=>y.id===card.dataset.id);
@@ -4324,7 +4341,7 @@ const Meet = (()=>{
   const run=()=>`<span class="run">SacemMag · ${ISSUE.numero}</span>`;
   const lines=(style,cols,ln)=>`<div class="tx" style="${style};grid-template-columns:repeat(${cols||1},1fr)${ln?`;--ln:${ln}`:""}">${"<i></i>".repeat(cols||1)}</div>`;
   const by=j=>`<span class="by"><b>PAR</b><i></i>${esc(j||"journaliste à définir")}</span>`;
-  const wonBadge=info=>info&&info.fromProp?`<span class="won-b"><span class="seal">✓ retenu</span><button class="undo" type="button" data-a="res" data-id="${info.fromProp.id}">Annuler</button></span>`:"";
+  const wonBadge=info=>info&&info.fromProp?`<span class="won-b"><span class="seal">✓ retenu</span><button class="undo" type="button" data-a="res" data-id="${info.fromProp.id}" title="Repasser ce sujet « à choisir » : il retourne parmi les propositions">À choisir</button></span>`:"";
   function deck(S,r,n,pos,opts){
     const s=rubState(S,r[0]), list=s.pr.filter(x=>x.statut!=="retenue"), left=s.places-s.won.length;
     return `<div class="dkw" style="${pos}"><div class="dk"><span class="dh">${list.filter(x=>x.statut!=="ecartee").length} proposition${list.length>1?"s":""} pour ${left} place${left>1?"s":""}${left>1?` · ${fp(n,r[2])}`:""}</span>
@@ -4355,7 +4372,7 @@ const Meet = (()=>{
     const head = s.places>1 ? `${act} proposition${act>1?"s":""} pour ${left} place${left>1?"s":""}` : `${tot} proposition${tot>1?"s":""}`;
     const srt = typeof isVisitorMode!=="undefined" && !isVisitorMode && typeof moveProposition==="function";
     return `<div class="dkw dkd ${cls||""}${srt?" srt":""}${left===0?" decided":""}" data-rub="${esc(r[0])}" style="${pos}"><div class="dk"><span class="dh">${head} · survolez pour essayer</span>
-      ${won.map(x=>`<div class="o cal"><span class="no">✓</span><div class="tt"><b>${esc(x.titre||"Sans titre")}</b><span>Retenu${pageOfWon(x)?` · p. ${pageOfWon(x)}`:""}</span></div><button type="button" data-a="res" data-id="${x.id}" title="Remettre en réserve">Remettre</button></div>`).join("")}
+      ${won.map(x=>`<div class="o cal"><span class="no">✓</span><div class="tt"><b>${esc(x.titre||"Sans titre")}</b><span>Retenu${pageOfWon(x)?` · p. ${pageOfWon(x)}`:""}</span></div><button type="button" data-a="res" data-id="${x.id}" title="Repasser ce sujet « à choisir » : il retourne parmi les propositions">À choisir</button></div>`).join("")}
       ${cals.map(c=>`<div class="o cal"><span class="no">✓</span><div class="tt"><b>${esc(c.titre)}</b><span>Calé dans le chemin de fer${c.jou?` · ${esc(c.jou)}`:""}</span></div></div>`).join("")}
       ${pr.map((x,i)=>`<div class="o${x.statut==="ecartee"?" out":""}${tr===x.id?" on":""}"${x.statut==="pressentie"?` data-try="${x.id}"`:""}${srt&&x.statut==="pressentie"?` draggable="true" data-drag="${x.id}"`:""}>${srt&&x.statut==="pressentie"?`<span class="grip" aria-hidden="true">⋮⋮</span>`:""}<span class="no">${x.statut==="ecartee"?"–":num(x)||i+1}</span><div class="tt"><b>${esc(x.titre||"Sans titre")}</b><span>${esc([x.angle,x.brief].filter(Boolean).join(" — "))}</span>${typeof thumbs==="function"?thumbs(x,"ims pl"):""}</div>
         ${x.statut==="ecartee"?`<button type="button" data-a="res" data-id="${x.id}">Rétablir</button>`:`<button type="button" class="go" data-a="ret" data-id="${x.id}">Retenir</button><button type="button" data-a="dis" data-id="${x.id}" aria-label="Écarter">✕</button>`}</div>`).join("")}</div></div>`;
@@ -4642,7 +4659,7 @@ const Meet = (()=>{
     const [bg,fg]=col([x.rubrique]);
     const p=propPage(x), st = x.statut==="retenue" ? `<span class="done">✓ Retenu${p?" · p. "+p.n:""}</span>` : x.statut==="ecartee" ? `<span class="pill" style="color:var(--faint)">Écarté</span>` : "";
     const ord = ro() || x.statut==="ecartee" ? "" : `<span class="ord"><button class="btn sm" type="button" data-a="up" data-id="${x.id}" title="Monter" aria-label="Monter">↑</button><button class="btn sm" type="button" data-a="down" data-id="${x.id}" title="Descendre" aria-label="Descendre">↓</button></span>`;
-    const acts = ro() ? "" : (x.statut==="pressentie" ? `<button class="btn sm ok" type="button" data-a="ret" data-id="${x.id}">Retenir</button><button class="btn sm" type="button" data-a="dis" data-id="${x.id}">Écarter</button>` : `<button class="btn sm" type="button" data-a="res" data-id="${x.id}">${x.statut==="retenue"?"Annuler":"Rétablir"}</button>`)+ord;
+    const acts = ro() ? "" : (x.statut==="pressentie" ? `<button class="btn sm ok" type="button" data-a="ret" data-id="${x.id}">Retenir</button><button class="btn sm" type="button" data-a="dis" data-id="${x.id}">Écarter</button>` : `<button class="btn sm" type="button" data-a="res" data-id="${x.id}"${x.statut==="retenue"?` title="Repasser ce sujet « à choisir » : il retourne parmi les propositions"`:""}>${x.statut==="retenue"?"↺ À choisir":"Rétablir"}</button>`)+ord;
     const num = mode==="zoom" && !ro() ? numMap.get(x.id) : null;
     const sortable=!ro() && x.statut!=="ecartee";
     return `<div class="pc ${x.statut==="retenue"?"won":x.statut==="ecartee"?"out":""}${trial&&trial.id===x.id?" trial":""}"${num?` data-try="${x.id}"`:""}${sortable?` data-drag="${x.id}"`:""}>${sortable?`<span class="grip" draggable="true" title="Glisser pour changer l'ordre" aria-hidden="true">⋮⋮</span>`:""}<span class="lt" style="background:${bg};color:${fg}">${num||LET[i]||"·"}</span><div class="bd">${ed(x,"titre","Titre provisoire","t")}${ed(x,"angle","Angle","a")}${ed(x,"brief","Brief","b")}${(x.note_comite || !ro()) ? ed(x,"note_comite","Note du comité (décision, réserve, consigne…)","nc") : ""}${typeof propImagesOn==="function" && propImagesOn(x.rubrique) ? `<div class="pims">${thumbs(x,"ims big")}${!ro() && (propImages[x.id]||[]).length<PROP_IMG_MAX ? `<label class="btn sm addim">+ Image<input type="file" accept="image/*" multiple hidden data-pimg="${x.id}"></label>` : ""}</div>` : ""}<div class="x">${x.thematique?`<span class="pill" style="color:${fg}">${esc(x.thematique)}</span>`:""}${st}${acts}</div></div></div>`;
@@ -4651,7 +4668,7 @@ const Meet = (()=>{
   function rubPanel(name, zoomed){
     const r=RUBLIST.find(b=>b[0]===name)||[name], rs=rubState(null,name), [bg,fg]=col(r), pages=rubPages(name);
     const fixed=state.pages.filter(p=>p.rubrique===name && p.sujet && !props.some(x=>x.statut==="retenue" && propPage(x)===p));
-    const btns=(zoomed?"":`<button class="btn pri" type="button" data-a="in">⤢ Ouvrir en double page</button>`)+(ro()?"":` <button class="btn" type="button" data-a="bank" data-rub="${esc(name)}" title="Sujets proposés aux numéros précédents">📚 Banque</button> <button class="btn" type="button" data-a="add" data-rub="${esc(name)}">+ Proposition</button>`);
+    const btns=(zoomed?"":`<button class="btn pri" type="button" data-a="in">⤢ Ouvrir en double page</button>`)+(ro()?"":` <button class="btn" type="button" data-a="bank" data-rub="${esc(name)}" title="Sujets proposés aux numéros précédents">📚 Banque</button> <button class="btn" type="button" data-a="add" data-rub="${esc(name)}">+ Proposition</button>${rs.pr.some(x=>x.statut==="retenue")?` <button class="btn" type="button" data-a="reopen" data-rub="${esc(name)}" title="Tous les sujets retenus de la rubrique retournent parmi les propositions">↺ Tout à choisir</button>`:""}`);
     return `<div class="rh"><i style="background:${bg};box-shadow:inset 0 0 0 1px ${fg}55"></i><h3>${esc(name)}</h3></div>
         <div class="rs">${esc(pvPages(pages))} · ${pages.length} page${pages.length>1?"s":""}${rs.pr.length?` · ${rs.active.length} proposition${rs.active.length>1?"s":""} pour ${rs.places} place${rs.places>1?"s":""} ${rs.solved?`<span class="done">✓ décidé</span>`:rs.toDecide?`<span class="dec">${rs.active.length>rs.places?"à trancher":`${rs.won.length}/${rs.places} placé${rs.won.length>1?"s":""}`}</span>`:""}`:""}</div>
         ${(()=>{ const b=BLOCKS.find(x=>x[0]===name && isDossierBlock(x)); if(!b) return ""; const d=dossierDA(b); const main=dossierRank(b)===0, auto=DOSSIER_DA[(parseInt(ISSUE.big,10)||0)%DOSSIER_DA.length];
@@ -4889,6 +4906,7 @@ const Meet = (()=>{
       if(ro()) return;
       if(a==="disp"){ trial=null; selN=null; await discardPageSubject(state.pages[+b.dataset.n-1]); render(); return; }
       const x=b.dataset.id ? props.find(y=>y.id===b.dataset.id) : null;
+      if(a==="reopen"){ trial=null; selN=null; await unretainAll(b.dataset.rub); render(); return; }
       if(a==="add"){ const nx=await addProposition(b.dataset.rub); if(nx){ render(); const el=sh.querySelector(`.ed[data-id="${nx.id}"][data-f="titre"]`); if(el) el.focus(); } return; }
       if(!x) return;
       if(a==="ret"){ const tn = b.dataset.n ? +b.dataset.n : (mode==="zoom" ? targetFor(x) : null); trial=null; selN=null; const ok=await retainProposition(x, tn||undefined); render(); const p=ok!==false?propPage(x):null; if(p && mode==="glob") flash(p.n); }
