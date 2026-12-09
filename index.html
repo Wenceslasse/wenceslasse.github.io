@@ -3496,6 +3496,8 @@ const PROP_LETTERS = "ABCDEFGHIJKLMNOP";
 function rubPlaces(rub){
   const n = rubPages(rub).length; if(!n) return 1;
   if(propImagesOn(rub)) return 1; // Carte blanche : un seul sujet sur l'ensemble de ses pages
+  // Entrée des artistes : un artiste par page, toujours (8, 9, 10, 11 = quatre places).
+  if(/^entreedesartistes/.test(String(rub||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]/g,""))) return n;
   const sizes = propsFor(rub).filter(x=>x.statut!=="ecartee").map(x=>Number(x.nb_pages)).filter(v=>v>0).sort((a,b)=>a-b);
   if(!sizes.length) return 1;
   return Math.max(1, Math.floor(n / sizes[Math.floor(sizes.length/2)]));
